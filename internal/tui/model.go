@@ -85,8 +85,9 @@ type model struct {
 
 	paneFocus paneFocus
 	mode      mode
-	hideLists bool      // 06/12/2026: b hides the lists pane on the Tasks view
-	lastYAt   time.Time // yy: a second y soon after copies the task reference
+	hideLists bool            // 06/12/2026: b hides the lists pane on the Tasks view
+	lastYAt   time.Time       // yy: a second y soon after copies the task reference
+	parents   map[string]bool // set during one draw by renderTasksList (parentSet)
 
 	tree       []ticktick.ProjectTreeNode
 	listRows   []listRow

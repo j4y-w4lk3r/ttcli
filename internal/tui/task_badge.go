@@ -12,6 +12,9 @@ var taskBadgeRe = regexp.MustCompile(`^\[(\d{1,4}[a-z]?)\]\s+`)
 
 // splitTaskBadge returns the number and the title without it ("" and the title when none).
 func splitTaskBadge(title string) (string, string) {
+	if len(title) < 4 || title[0] != 0x5b || title[1] < 0x30 || title[1] > 0x39 { // fast path: not "[digit"
+		return "", title
+	}
 	m := taskBadgeRe.FindStringSubmatchIndex(title)
 	if m == nil {
 		return "", title

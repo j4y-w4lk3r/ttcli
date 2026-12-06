@@ -65,6 +65,7 @@ func (m model) renderTasksDetailPane(t ticktick.Task, l layout) string {
 }
 
 func (m model) renderTasksList(l layout, detailBudget int) string {
+	m.parents = parentSet(m.tasks) // m is a copy: only this draw uses it
 	contentW := l.rightW
 	if contentW < 1 {
 		contentW = 1
@@ -431,9 +432,40 @@ func (m model) taskRowListName(t ticktick.Task) string {
 	return ""
 }
 
+// parentSet is which task ids have children by the taskHasChildren rule,
+// computed once per draw (per row it made long lists quadratic). 06/12/2026.
+func parentSet(tasks []ticktick.Task) map[string]bool {
+	byID := make(map[string]ticktick.Task, len(tasks))
+	for _, t := range tasks {
+		if t.ID != "" {
+			byID[t.ID] = t
+		}
+	}
+	out := map[string]bool{}
+	for _, t := range tasks {
+		if t.ParentID != "" {
+			out[t.ParentID] = true
+		}
+		if t.ID == "" {
+			continue
+		}
+		for _, id := range t.ChildIDs {
+			child, ok := byID[id]
+			if !ok || child.ParentID == "" || child.ParentID == t.ID {
+				out[t.ID] = true
+				break
+			}
+		}
+	}
+	return out
+}
+
 func (m model) taskHasChildren(t ticktick.Task) bool {
 	if t.ID == "" {
 		return false
+	}
+	if m.parents != nil {
+		return m.parents[t.ID]
 	}
 	byID := make(map[string]ticktick.Task, len(m.tasks))
 	for _, other := range m.tasks {
