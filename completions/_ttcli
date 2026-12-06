@@ -1,87 +1,62 @@
 #compdef ttcli
 
-# Zsh completion for ttcli. Install:
-#   make install-completions
-# or manually:
-#   cp completions/_ttcli ~/.config/zsh/completions/_ttcli
+# Zsh completion for ttcli (06/12/2026). Commands come from `ttcli __complete commands`;
+# list names, habits and task numbers from the API, cached 10 minutes in ~/.cache/ttcli.
+# Install: make install-completions  (or copy to a directory in $fpath)
+
+_ttcli_lists() {
+  local -a lists; lists=("${(@f)$(ttcli __complete lists 2>/dev/null)}")
+  _describe -t lists 'list' lists
+}
+
+_ttcli_tasks() {
+  local list="" i
+  for (( i = 2; i < CURRENT; i++ )); do
+    [[ $words[i] == (-p|--list) ]] && list=$words[i+1]
+  done
+  local -a tasks
+  if [[ -n $list ]]; then
+    tasks=("${(@f)$(ttcli __complete tasks "$list" 2>/dev/null)}")
+  else
+    tasks=("${(@f)$(ttcli __complete tasks 2>/dev/null)}")
+  fi
+  _describe -t tasks 'task' tasks
+}
 
 _ttcli() {
-  local -a commands subcmd
-  commands=(
-    'login:session (1Password or --password-stdin)'
-    'status:version and auth health'
-    'ls:list projects'
-    'tree:folder tree'
-    'folder:manage folders'
-    'project:manage lists'
-    'tasks:list tasks'
-    'add:create task'
-    'edit:edit task'
-    'due:reschedule task'
-    'done:complete task'
-    'rm:delete task'
-    'focus:pomodoro summary and live timer'
-    'pomo:short pomodoro line'
-    'tui:interactive browser (tasks/calendar/pomo/habits)'
-    'shell:interactive REPL'
-    'help:help [cmd|gum|bt]'
-    'raw:debug API'
-    'version:print version'
-  )
-
   if (( CURRENT == 2 )); then
-    _describe 'command' commands
+    local -a commands; commands=("${(@f)$(ttcli __complete commands 2>/dev/null)}")
+    _describe -t commands 'command' commands
     return
   fi
-
-  case "$words[2]" in
-    help)
-      subcmd=(gum gum-menu bt bubbletea-tui)
-      local -a topics
-      topics=(gum bt tui login status ls tree folder project tasks add edit due done rm focus pomo shell raw version)
-      if (( CURRENT == 3 )); then
-        _describe 'help topic' topics
-      fi
-      ;;
-    folder)
-      subcmd=(ls add rename rm)
-      if (( CURRENT == 3 )); then
-        _describe 'folder command' subcmd
-      fi
-      ;;
-    project|list)
-      subcmd=(add rename move rm)
-      if (( CURRENT == 3 )); then
-        _describe 'project command' subcmd
-      fi
-      ;;
-    tasks)
-      _arguments '1:project:(all)' '--completed[show completed tasks]'
-      ;;
-    ls|lists|projects)
-      _arguments '--tree[folder tree]' '--names[names only]' '--all[include closed]'
-      ;;
-    status)
-      _arguments '--ping[verify API]'
-      ;;
-    focus)
-      if (( CURRENT == 3 )); then
-        subcmd=(start stop pause resume status)
-        _describe 'focus command' subcmd
-      elif (( CURRENT > 3 )) && [[ "$words[3]" == start ]]; then
-        _arguments \
-          '--duration[minutes]:minutes:' \
-          '--task[task id or title]:task:' \
-          '--project[list]:project:' \
-          '--title[create task and focus]:title:' \
-          '--no-sync[skip TickTick log on stop]'
-      elif (( CURRENT > 3 )) && [[ "$words[3]" == stop ]]; then
-        _arguments '--no-sync[skip TickTick log]'
+  case $words[CURRENT-1] in
+    -p|--list|--to|--into|--after|--before) _ttcli_lists; return ;;
+  esac
+  case $words[2] in
+    show|info|done|wontdo|skip|reopen|restore|note|edit|move|mv|rm|delete|due)
+      if [[ $PREFIX == -* ]]; then
+        _values 'option' --json --yes -p --plan -d --at --for --remind --repeat --parent --title --to --undo --print
       else
-        _arguments '--short[one-line status or tmux summary]'
-      fi
-      ;;
+        _ttcli_tasks
+      fi ;;
+    tasks|snapshot|renumber) _ttcli_lists ;;
+    habits|habit)
+      if (( CURRENT == 3 )); then
+        _values 'habits command' ls done undo rename delete
+      else
+        local -a habits; habits=("${(@f)$(ttcli __complete habits 2>/dev/null)}")
+        _describe -t habits 'habit' habits
+      fi ;;
+    project|list)
+      if (( CURRENT == 3 )); then _values 'project command' add rename move rm order; else _ttcli_lists; fi ;;
+    folder) (( CURRENT == 3 )) && _values 'folder command' ls add rename rm order ;;
+    focus) (( CURRENT == 3 )) && _values 'focus command' start stop pause resume repeat status records rename delete-range ;;
+    trash) (( CURRENT == 3 )) && _values 'trash command' empty purge --json ;;
+    help)
+      local -a commands; commands=("${(@f)$(ttcli __complete commands 2>/dev/null)}")
+      _describe -t commands 'command' commands ;;
+    *) _files ;;
   esac
 }
 
-compdef _ttcli ttcli
+_ttcli "$@"

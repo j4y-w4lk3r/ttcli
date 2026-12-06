@@ -585,6 +585,20 @@ func applyFocusPlanToMap(task map[string]any, plan *TaskFocusPlan) error {
 	summary["estimatedDuration"] = minutes * 60
 	summary["estimatedPomo"] = pomos
 	task["focusSummaries"] = []any{summary}
+	// 06/12/2026: TickTick keeps the planned pomodoros in pomodoroSummaries too and
+	// restores focusSummaries.estimatedPomo from it, so a cleared plan kept its pomos.
+	// Only the plan changes there; recorded counts and durations stay.
+	pomoSummary := map[string]any{}
+	if raw, ok := task["pomodoroSummaries"].([]any); ok && len(raw) > 0 {
+		if existing, ok := raw[0].(map[string]any); ok {
+			for key, value := range existing {
+				pomoSummary[key] = value
+			}
+		}
+		pomoSummary["estimatedPomo"] = pomos
+		rest := append([]any{pomoSummary}, raw[1:]...)
+		task["pomodoroSummaries"] = rest
+	}
 	return nil
 }
 

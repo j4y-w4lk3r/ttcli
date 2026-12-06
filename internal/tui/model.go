@@ -85,6 +85,8 @@ type model struct {
 
 	paneFocus paneFocus
 	mode      mode
+	hideLists bool      // 06/12/2026: b hides the lists pane on the Tasks view
+	lastYAt   time.Time // yy: a second y soon after copies the task reference
 
 	tree       []ticktick.ProjectTreeNode
 	listRows   []listRow
@@ -1758,6 +1760,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.errMsg = msg.err.Error()
 			return m, nil
 		}
+		if msg.ref {
+			id := msg.title
+			if len(id) > 6 {
+				id = id[len(id)-6:]
+			}
+			m.toast = iconCheck + " copied reference (title · list · id …" + id + ")"
+			return m, nil
+		}
 		m.toast = iconCheck + " copied \"" + copiedTitleToast(msg.title) + "\""
 		return m, nil
 
@@ -2653,9 +2663,24 @@ func (m model) updateTasksKey(msg tea.KeyMsg) (model, tea.Cmd) {
 		}
 		return m, nil
 	case "l":
+		if m.paneFocus == paneTasks && !m.hideLists {
+			m.hideLists = true
+			m.toast = "lists hidden · b or h shows them"
+			return m, nil
+		}
 		m.paneFocus = paneTasks
 		return m, nil
+	case "b", "B":
+		m.hideLists = !m.hideLists
+		if m.hideLists {
+			m.paneFocus = paneTasks
+			m.toast = "lists hidden · b or h shows them"
+		} else {
+			m.toast = "lists shown"
+		}
+		return m, nil
 	case "h", "shift+tab":
+		m.hideLists = false
 		m.paneFocus = paneLists
 		return m, nil
 	case "y":
@@ -2672,6 +2697,11 @@ func (m model) updateTasksKey(msg tea.KeyMsg) (model, tea.Cmd) {
 			m.errMsg = "task has no title"
 			return m, nil
 		}
+		if !m.lastYAt.IsZero() && time.Since(m.lastYAt) < 700*time.Millisecond {
+			m.lastYAt = time.Time{}
+			return m, copyTaskRefCmd(taskReference(t, m.listName(t.ProjectID)))
+		}
+		m.lastYAt = time.Now()
 		return m, copyTaskTitleCmd(title)
 	case "Y":
 		if m.paneFocus != paneTasks {
@@ -4153,6 +4183,11 @@ func (m model) beginListLoad() (model, tea.Cmd) {
 	m.taskMarked = nil
 	m.errMsg = ""
 	if row, ok := m.currentListRow(); ok {
+		if row.node.ID != m.projectID && m.filterInput.Value() != "" {
+			// 06/12/2026: a search belongs to the list it was typed in; leaving the list ends it
+			m.filterInput.SetValue("")
+			m.filterInput.Blur()
+		}
 		m.projectID = row.node.ID
 		m.projectName = row.node.Name
 		m.rememberSelectedList(row.node.ID)

@@ -16,18 +16,27 @@ func dueColStart(line string) int {
 	return -1
 }
 
-func TestComputeTaskRowLayoutCapsLongTitles(t *testing.T) {
+func TestComputeTaskRowLayoutShowsWholeTitlesWhenThereIsRoom(t *testing.T) {
 	w := 120
+	long := "[100] Clipboard sync for Maccy across devices [1h]"
 	rows := []taskListRow{
 		{Task: ticktick.Task{Title: "Morning"}},
-		{Task: ticktick.Task{Title: "Create an app for the iot, same as PiKVM"}},
+		{Task: ticktick.Task{Title: long}},
 	}
 	layout := computeTaskRowLayout(rows, w, 0)
-	if layout.SuffixCol > 60 {
-		t.Fatalf("suffix col too far right: %d", layout.SuffixCol)
+	// [125]: "[100] " moves to the number column; the rest of the title fits whole
+	_, bare := splitTaskBadge(long)
+	if layout.TitleColW != lipgloss.Width(bare) || layout.NumColW != 3 {
+		t.Fatalf("title col = %d, num col = %d, want %d and 3", layout.TitleColW, layout.NumColW, lipgloss.Width(bare))
 	}
-	if layout.TitleColW > maxTaskTitleColW {
-		t.Fatalf("title col wider than cap: %d", layout.TitleColW)
+}
+
+func TestComputeTaskRowLayoutClipsTitlesToFreeWidth(t *testing.T) {
+	w := 40
+	rows := []taskListRow{{Task: ticktick.Task{Title: strings.Repeat("x", 100)}}}
+	layout := computeTaskRowLayout(rows, w, 0)
+	if layout.SuffixCol+dueColWidth > w {
+		t.Fatalf("row wider than the pane: suffix %d + due %d > %d", layout.SuffixCol, dueColWidth, w)
 	}
 }
 

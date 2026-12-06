@@ -17,6 +17,9 @@ func (m model) renderTasksView(l layout) string {
 	leftPane := renderPane(m.renderLists(l), l, l.leftBoxW, focusLeft)
 	rightPane := m.renderTasksRightPane(l, focusRight)
 
+	if m.hideLists && !l.narrow {
+		return fitPaneLines(m.renderTasksRightPane(l, m.paneFocus == paneTasks && (m.mode == modeNormal || m.mode == modeFilter)), l.bodyLines, l.termW)
+	}
 	if l.narrow {
 		if m.paneFocus == paneLists {
 			return fitPaneLines(leftPane, l.bodyLines, l.termW)
@@ -493,9 +496,13 @@ func (m model) formatTaskLine(t ticktick.Task, depth int, selected, marked bool,
 	if selected {
 		style = style.Bold(true).Background(colorOverlay)
 	}
-	prefix := tree + style.Render(marker) + " "
+	num, bare := splitTaskBadge(t.Title)
+	if layout.NumColW == 0 {
+		num, bare = "", t.Title
+	}
+	prefix := tree + style.Render(marker) + " " + renderTaskBadge(num, layout.NumColW)
 
-	title := style.Render(displayText(t.Title))
+	title := style.Render(displayText(bare))
 	if name := m.taskRowListName(t); name != "" {
 		namePart := hintStyle.Render(" · " + name)
 		budget := layout.TitleColW - lipgloss.Width(namePart)

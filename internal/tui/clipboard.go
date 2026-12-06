@@ -23,6 +23,14 @@ func copyTaskTitleCmd(title string) tea.Cmd {
 type taskTitleCopiedMsg struct {
 	title string
 	err   error
+	ref   bool // yy: "title · list · id"
+}
+
+// copyTaskRefCmd copies the yy reference; its toast says so.
+func copyTaskRefCmd(ref string) tea.Cmd {
+	return func() tea.Msg {
+		return taskTitleCopiedMsg{title: ref, err: clipboardWrite(ref), ref: true}
+	}
 }
 
 func copiedTitleToast(title string) string {

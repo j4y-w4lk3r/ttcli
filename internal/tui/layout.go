@@ -90,6 +90,9 @@ func (m model) layout() layout {
 	if narrow {
 		leftBoxW = w
 		rightBoxW = w
+	} else if m.view == viewTasks && m.hideLists {
+		leftBoxW = 4 // unused while hidden; keeps leftW at 0
+		rightBoxW = w
 	}
 
 	return layout{

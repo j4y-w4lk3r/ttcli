@@ -7,10 +7,8 @@ import (
 )
 
 const (
-	minTaskTitleColW     = 12
-	maxTaskTitleColW     = 42
-	taskTitleColFraction = 55 // percent of pane space left for titles
-	taskSuffixGap        = 2
+	minTaskTitleColW = 12
+	taskSuffixGap    = 2
 )
 
 // taskRowLayout holds column metrics for one visible task block so due dates
@@ -21,6 +19,7 @@ type taskRowLayout struct {
 	SuffixCol  int // visual column where focus+due block starts
 	FocusColW  int
 	MaxPrefixW int
+	NumColW    int // [125]: width of the [N] number column (0: no task here has one)
 }
 
 func taskPrefixWidth(depth int) int {
@@ -37,11 +36,18 @@ func computeTaskRowLayoutNamed(rows []taskListRow, contentW, focusColW int, list
 	}
 	maxPrefixW := taskPrefixWidth(0)
 	maxTitleW := 0
+	numColW := 0
+	for _, r := range rows {
+		if n, _ := splitTaskBadge(r.Task.Title); len(n) > numColW {
+			numColW = len(n)
+		}
+	}
 	for _, r := range rows {
 		if pw := taskPrefixWidth(r.Depth); pw > maxPrefixW {
 			maxPrefixW = pw
 		}
-		title := displayText(r.Task.Title)
+		_, bare := splitTaskBadge(r.Task.Title)
+		title := displayText(bare)
 		if listName != nil {
 			if name := strings.TrimSpace(listName(r.Task.ProjectID)); name != "" {
 				title += " · " + name
@@ -50,6 +56,10 @@ func computeTaskRowLayoutNamed(rows []taskListRow, contentW, focusColW int, list
 		if tw := lipgloss.Width(title); tw > maxTitleW {
 			maxTitleW = tw
 		}
+	}
+
+	if numColW > 0 {
+		maxPrefixW += numColW + 1
 	}
 
 	suffixW := dueColWidth
@@ -62,16 +72,9 @@ func computeTaskRowLayoutNamed(rows []taskListRow, contentW, focusColW int, list
 		avail = minTaskTitleColW
 	}
 
-	cap := avail * taskTitleColFraction / 100
-	if cap < minTaskTitleColW {
-		cap = minTaskTitleColW
-	}
-	if cap > maxTaskTitleColW {
-		cap = maxTaskTitleColW
-	}
-	if cap > avail {
-		cap = avail
-	}
+	// 05/12/2026: titles may use all the free width (they were capped at 42
+	// columns / 55%, which cut most titles on a wide terminal)
+	cap := avail
 
 	titleColW := maxTitleW
 	if titleColW < minTaskTitleColW {
@@ -89,6 +92,7 @@ func computeTaskRowLayoutNamed(rows []taskListRow, contentW, focusColW int, list
 		SuffixCol:  maxPrefixW + titleColW + taskSuffixGap,
 		FocusColW:  focusColW,
 		MaxPrefixW: maxPrefixW,
+		NumColW:    numColW,
 	}
 }
 

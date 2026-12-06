@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/j4y-w4lk3r/ttcli/internal/ticktick"
 )
@@ -169,11 +170,14 @@ func cmdProject(args []string) error {
 
 func cmdEdit(args []string) error {
 	if len(args) < 1 {
-		return fmt.Errorf("usage: ttcli edit <task> [--title T] [-n NOTE] [-P none|low|medium|high] [-p LIST]")
+		return fmt.Errorf("usage: %s", editUsage)
 	}
 	query := args[0]
 	var title, note, project, prio string
-	setTitle := false
+	planStr, pomosStr, dateStr, atStr := "", "", "", ""
+	setTitle, noPlan, noDate := false, false, false
+	repeatStr, repeatFrom, remindStr, forStr, parentQ := "", "", "", "", ""
+	noRepeat, noRemind, noParent := false, false, false
 	for i := 1; i < len(args); i++ {
 		a := args[i]
 		next := func() string {
@@ -193,8 +197,36 @@ func cmdEdit(args []string) error {
 			prio = next()
 		case "-p", "--project", "--list":
 			project = next()
+		case "--plan", "--est":
+			planStr = next()
+		case "--pomos":
+			pomosStr = next()
+		case "--no-plan":
+			noPlan = true
+		case "-d", "--date":
+			dateStr = next()
+		case "--at", "--time":
+			atStr = next()
+		case "--no-date":
+			noDate = true
+		case "--repeat":
+			repeatStr = next()
+		case "--repeat-from":
+			repeatFrom = next()
+		case "--no-repeat":
+			noRepeat = true
+		case "--remind":
+			remindStr = next()
+		case "--no-remind":
+			noRemind = true
+		case "--for":
+			forStr = next()
+		case "--parent":
+			parentQ = next()
+		case "--no-parent":
+			noParent = true
 		default:
-			return fmt.Errorf("unknown flag %q", a)
+			return fmt.Errorf("unknown flag %q (see: ttcli help edit)", a)
 		}
 	}
 	edit := ticktick.TaskEdit{Project: project}
@@ -208,15 +240,72 @@ func cmdEdit(args []string) error {
 		p := priorityValue(prio)
 		edit.Priority = &p
 	}
-	if edit.Title == nil && edit.Content == nil && edit.Priority == nil && edit.Project == "" {
-		return fmt.Errorf("nothing to edit — pass --title, -n, -P, or -p")
+	if noPlan && (planStr != "" || pomosStr != "") {
+		return fmt.Errorf("--no-plan and --plan/--pomos together: pick one")
+	}
+	if noDate && (dateStr != "" || atStr != "") {
+		return fmt.Errorf("--no-date and -d/--at together: pick one")
+	}
+	plan, err := focusPlanFromFlags(planStr, pomosStr)
+	if err != nil {
+		return err
+	}
+	if noPlan {
+		plan = &ticktick.TaskFocusPlan{Clear: true}
+	}
+	sched, err := scheduleFromFlags(dateStr, atStr)
+	if err != nil {
+		return err
+	}
+	if err := addScheduleExtras(sched, forStr, remindStr); err != nil {
+		return err
+	}
+	for _, both := range [][3]any{{noRepeat, repeatStr != "", "--no-repeat and --repeat"}, {noRemind, remindStr != "", "--no-remind and --remind"}, {noParent, parentQ != "", "--no-parent and --parent"}} {
+		if both[0].(bool) && both[1].(bool) {
+			return fmt.Errorf("%s together: pick one", both[2])
+		}
+	}
+	var anchor time.Time
+	if sched != nil {
+		anchor = sched.Start
+	}
+	rec, err := repeatFromFlags(repeatStr, repeatFrom, anchor)
+	if err != nil {
+		return err
+	}
+	edit.FocusPlan, edit.Schedule, edit.ClearDue = plan, sched, noDate
+	edit.Recurrence, edit.ClearRecurrence, edit.ClearReminder = rec, noRepeat || noDate, noRemind
+	parentChange := parentQ != "" || noParent
+	if edit.Title == nil && edit.Content == nil && edit.Priority == nil && edit.Project == "" &&
+		edit.FocusPlan == nil && edit.Schedule == nil && !edit.ClearDue &&
+		edit.Recurrence == nil && !edit.ClearRecurrence && !edit.ClearReminder && !parentChange {
+		return fmt.Errorf("nothing to edit (see: ttcli help edit)")
 	}
 	c, err := client()
 	if err != nil {
 		return err
 	}
-	if err := c.EditTask(query, edit); err != nil {
-		return err
+	onlyParent := parentChange && edit.Title == nil && edit.Content == nil && edit.Priority == nil &&
+		edit.Project == "" && edit.FocusPlan == nil && edit.Schedule == nil && !edit.ClearDue &&
+		edit.Recurrence == nil && !edit.ClearRecurrence && !edit.ClearReminder
+	if edit.Schedule != nil || edit.ClearDue {
+		if t, err := openTask(c, query); err == nil {
+			rememberDate(t)
+		}
+	}
+	if !onlyParent {
+		if err := c.EditTask(query, edit); err != nil {
+			return err
+		}
+	}
+	if parentChange {
+		t, err := openTask(c, query)
+		if err != nil {
+			return err
+		}
+		if err := setParent(c, t.ID, parentQ, noParent); err != nil {
+			return err
+		}
 	}
 	fmt.Printf("✓ updated task %q\n", query)
 	return nil

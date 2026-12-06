@@ -54,7 +54,7 @@ var helpRows = []helpRow{
 	{"", "Completed, Won't Do, and Trash stay pinned under the lists", false},
 
 	helpSection("Tasks view — tasks pane"),
-	{"l / Tab", "focus tasks pane", false},
+	{"l / Tab", "focus tasks pane (l again hides the lists)", false},
 	{"j / k", "move task selection", false},
 	{"PgUp / PgDn", "scroll tasks one page", false},
 	{"Ctrl+U / Ctrl+D", "scroll tasks one page (alternative)", false},
@@ -74,6 +74,7 @@ var helpRows = []helpRow{
 	{"e", "edit title and details, including a completed task", false},
 	{"i", "ask AI to rewrite the selected task title and notes", false},
 	{"y", "copy the selected task title", false},
+	{"yy", "copy title · list · id (paste it to Claude or to ttcli done/show/edit)", false},
 	{"Y", "duplicate the selected task as title-duplicate, without subtask links", false},
 	{"Backspace", "move to Trash · in Trash confirm permanent deletion", false},
 	{"/", "search title, notes, and tags as you type", false},
@@ -81,6 +82,7 @@ var helpRows = []helpRow{
 	{"Esc", "clear the current task search", false},
 	{"o", "cycle task sort (custom · due · priority · title · list)", false},
 	{"z", "toggle task detail layout (bottom panel · side panel)", false},
+	{"b", "hide / show the lists pane (h also shows it)", false},
 	{"", "task rows show completed/planned pomos and remaining time; ~ means estimated", false},
 
 	helpSection("New task form"),

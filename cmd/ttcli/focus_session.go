@@ -323,10 +323,7 @@ func cmdFocusSummary(args []string) error {
 		if len(r.Tasks) > 0 && r.Tasks[0].Title != "" {
 			title = r.Tasks[0].Title
 		}
-		start := r.StartTime
-		if len(start) >= 16 {
-			start = start[11:16]
-		}
+		start := localClock(r.StartTime, time.Local)
 		fmt.Fprintf(w, "  %s\t%s\n", start, title)
 	}
 	return w.Flush()

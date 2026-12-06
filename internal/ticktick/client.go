@@ -73,6 +73,8 @@ type Client struct {
 	credOpts CredentialOptions
 	http     *http.Client
 	headers  map[string]string
+	fromCmd  bool   // session came from TICKTICK_AUTH_CMD / session-cmd
+	saveCmd  string // where a refreshed session goes then
 }
 
 func defaultHeaders() map[string]string {
@@ -133,6 +135,19 @@ func New(authPath string, credOpts CredentialOptions) (*Client, error) {
 		http:     &http.Client{Timeout: 30 * time.Second},
 		headers:  defaultHeaders(),
 	}
+	if get, put := SessionCmds(); get != "" && !explicit {
+		c.fromCmd, c.saveCmd, c.AuthPath = true, put, "command ("+SessionCmdFile()+" or TICKTICK_AUTH_CMD)"
+		a, err := runSessionGet(get)
+		if err != nil {
+			return nil, err
+		}
+		c.applyAuth(a)
+		c.SavedAt = a.SavedAt
+		if creds, err := credOpts.Resolve(); err == nil && creds.Valid() {
+			c.creds = creds
+		}
+		return c, nil
+	}
 	if err := c.loadAuthFile(authPath); err != nil {
 		creds, rerr := credOpts.Resolve()
 		if rerr != nil {
@@ -175,6 +190,12 @@ func Login(credOpts CredentialOptions, authPath string) (*Client, error) {
 		creds:    creds,
 		http:     &http.Client{Timeout: 30 * time.Second},
 		headers:  defaultHeaders(),
+	}
+	if get, put := SessionCmds(); get != "" && authPath == DefaultAuthSavePath() {
+		if put == "" {
+			return nil, fmt.Errorf("a session command is set but no put command: the new session would be lost")
+		}
+		c.fromCmd, c.saveCmd, c.AuthPath = true, put, "command ("+SessionCmdFile()+" or TICKTICK_AUTH_CMD)"
 	}
 	if err := c.refresh(); err != nil {
 		return nil, err
@@ -235,10 +256,7 @@ func (c *Client) refresh() error {
 	}
 	c.applyAuth(a)
 	c.SavedAt = a.SavedAt
-	if err := saveAuth(c.AuthPath, a); err != nil {
-		// Non-fatal: we can still operate this session in-memory.
-		fmt.Fprintf(os.Stderr, "ttcli: warning: could not save session to %s: %v\n", c.AuthPath, err)
-	}
+	c.persist(a)
 	return nil
 }
 

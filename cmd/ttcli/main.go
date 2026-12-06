@@ -164,6 +164,10 @@ func cmdStatus(args []string) error {
 }
 
 func cmdTasks(args []string) error {
+	asJSON, args := takeJSON(args)
+	if asJSON {
+		jsonOut = true
+	}
 	fs := flag.NewFlagSet("tasks", flag.ContinueOnError)
 	completed := fs.Bool("completed", false, "show completed tasks (account-wide)")
 	done := fs.Bool("done", false, "alias for --completed")
@@ -210,7 +214,22 @@ func cmdTasks(args []string) error {
 	return nil
 }
 
+// jsonOut: --json was given; printTasks then prints JSON (06/12/2026).
+var jsonOut bool
+
 func printTasks(tasks []ticktick.Task) {
+	if jsonOut {
+		names := map[string]string{}
+		if c, err := client(); err == nil {
+			names = listNames(c)
+		}
+		out := make([]taskJSON, 0, len(tasks))
+		for _, t := range tasks {
+			out = append(out, toJSON(t, names, false))
+		}
+		_ = printJSON(out)
+		return
+	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(w, "STATUS\tPRIO\tDUE\tID\tTITLE")
 	for _, t := range tasks {
@@ -218,15 +237,7 @@ func printTasks(tasks []ticktick.Task) {
 		if t.Done() {
 			status = "done"
 		}
-		due := t.DueDate
-		if len(due) >= 16 {
-			due = due[11:16] + " " + due[:10]
-		} else if len(due) >= 10 {
-			due = due[:10]
-		}
-		if due == "" {
-			due = "-"
-		}
+		due := dueLabel(t.DueDate, t.IsAllDay, time.Local)
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", status, t.PriorityLabel(), due, t.ID, t.Title)
 	}
 	w.Flush()
@@ -289,6 +300,11 @@ func cmdDue(args []string) error {
 	if err != nil {
 		return err
 	}
+	if id, _ := task["id"].(string); id != "" {
+		if t, err := c.TaskByID(id); err == nil {
+			rememberDate(t)
+		}
+	}
 	if project != "" {
 		pid, err := c.ResolveProject(project)
 		if err != nil {
@@ -302,7 +318,7 @@ func cmdDue(args []string) error {
 		return err
 	}
 	title, _ := task["title"].(string)
-	fmt.Printf("✓ rescheduled %q → %s %s\n", title, d.Format("2006-01-02"), d.Format("15:04"))
+	fmt.Printf("✓ rescheduled %q → %s\n", title, d.Format("02/01/2006 15:04"))
 	return nil
 }
 
@@ -315,6 +331,8 @@ func cmdAdd(args []string) error {
 	// (Go's flag pkg stops at the first positional arg, which would
 	// otherwise swallow trailing flags into the title).
 	project, prio, note := "", "none", ""
+	planStr, pomosStr, dateStr, atStr := "", "", "", ""
+	repeatStr, repeatFrom, remindStr, forStr, parentQ := "", "", "", "", ""
 	var titleParts []string
 	endOfFlags := false
 	for i := 0; i < len(args); i++ {
@@ -339,6 +357,24 @@ func cmdAdd(args []string) error {
 			prio = next()
 		case "-n", "--note":
 			note = next()
+		case "--plan", "--est":
+			planStr = next()
+		case "--pomos":
+			pomosStr = next()
+		case "-d", "--date":
+			dateStr = next()
+		case "--at", "-t", "--time":
+			atStr = next()
+		case "--repeat":
+			repeatStr = next()
+		case "--repeat-from":
+			repeatFrom = next()
+		case "--remind":
+			remindStr = next()
+		case "--for":
+			forStr = next()
+		case "--parent":
+			parentQ = next()
 		default:
 			// An unknown flag is a typo, not part of the title.
 			if strings.HasPrefix(a, "-") && len(a) > 1 {
@@ -349,32 +385,50 @@ func cmdAdd(args []string) error {
 	}
 	title := strings.TrimSpace(strings.Join(titleParts, " "))
 	if title == "" {
-		return fmt.Errorf("usage: ttcli add <title> [-p PROJECT] [-P PRIORITY] [-n NOTE]")
+		return fmt.Errorf("usage: %s", addUsage)
+	}
+	plan, err := focusPlanFromFlags(planStr, pomosStr)
+	if err != nil {
+		return err
+	}
+	sched, err := scheduleFromFlags(dateStr, atStr)
+	if err != nil {
+		return err
+	}
+	if err := addScheduleExtras(sched, forStr, remindStr); err != nil {
+		return err
+	}
+	var anchor time.Time
+	if sched != nil {
+		anchor = sched.Start
+	}
+	rec, err := repeatFromFlags(repeatStr, repeatFrom, anchor)
+	if err != nil {
+		return err
+	}
+	if rec != nil && sched == nil {
+		return fmt.Errorf("a repeat needs a date: add -d DATE")
 	}
 	c, err := client()
 	if err != nil {
 		return err
 	}
-	id, err := c.AddTask(title, project, priorityValue(prio), note)
+	id, err := c.CreateTask(ticktick.TaskCreateInput{
+		Title: title, Content: note, ProjectID: project, Priority: priorityValue(prio),
+		Schedule: sched, FocusPlan: plan, Recurrence: rec,
+	})
 	if err != nil {
 		return err
 	}
-	fmt.Printf("✓ added task %s\n", id)
-	return nil
-}
-
-func cmdDone(args []string) error {
-	if len(args) < 2 {
-		return fmt.Errorf("usage: ttcli done <project-id|name> <task-id>")
+	if parentQ != "" {
+		if err := setParent(c, id, parentQ, false); err != nil {
+			return fmt.Errorf("task %s added, but: %v", id, err)
+		}
 	}
-	c, err := client()
-	if err != nil {
-		return err
+	fmt.Printf("✓ added task %s%s\n", id, describePlan(plan, sched))
+	if t, err := c.TaskByID(id); err == nil {
+		autoRenumber(c, t.ProjectID)
 	}
-	if err := c.CompleteTask(args[0], args[1]); err != nil {
-		return err
-	}
-	fmt.Printf("✓ completed %s\n", args[1])
 	return nil
 }
 
@@ -390,6 +444,9 @@ func cmdRm(args []string) error {
 		return err
 	}
 	fmt.Printf("✓ deleted %s\n", args[1])
+	if pid, err := c.ResolveProject(args[0]); err == nil {
+		autoRenumber(c, pid)
+	}
 	return nil
 }
 

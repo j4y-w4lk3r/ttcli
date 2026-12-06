@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 )
 
 type batchProjectGroupPayload struct {
@@ -307,6 +306,15 @@ type TaskEdit struct {
 	Content  *string
 	Priority *int
 	Project  string // move to list
+	// 06/12/2026: planned focus and date, set only when not nil / true
+	FocusPlan *TaskFocusPlan
+	Schedule  *TaskSchedule
+	ClearDue  bool
+	// [125]: repeat and reminders. A new date keeps the old reminders unless the
+	// schedule brings its own or ClearReminder is set.
+	Recurrence      *TaskRecurrence
+	ClearRecurrence bool
+	ClearReminder   bool
 }
 
 // EditTask updates a task by id or title search.
@@ -330,6 +338,50 @@ func (c *Client) EditTask(query string, edit TaskEdit) error {
 	if edit.Priority != nil {
 		task["priority"] = *edit.Priority
 	}
+	changed := edit.Title != nil || edit.Content != nil || edit.Priority != nil
+	if edit.ClearDue {
+		clearScheduleOnMap(task)
+		changed = true
+	} else if edit.Schedule != nil && edit.Schedule.HasDue {
+		oldReminder, oldReminders := task["reminder"], task["reminders"]
+		if err := applyScheduleToMap(task, *edit.Schedule); err != nil {
+			return err
+		}
+		if !edit.Schedule.HasReminder && !edit.ClearReminder {
+			task["reminder"], task["reminders"] = oldReminder, oldReminders
+		}
+		changed = true
+	}
+	if edit.ClearReminder {
+		task["reminder"] = ""
+		task["reminders"] = []any{}
+		changed = true
+	}
+	if edit.Recurrence != nil || edit.ClearRecurrence {
+		if edit.Recurrence != nil {
+			start, _ := task["startDate"].(string)
+			due, _ := task["dueDate"].(string)
+			if start == "" && due == "" {
+				return fmt.Errorf("a repeat needs a date: add -d DATE")
+			}
+		}
+		if err := applyRecurrenceToMap(task, edit.Recurrence, edit.ClearRecurrence); err != nil {
+			return err
+		}
+		changed = true
+	}
+	if edit.FocusPlan != nil {
+		if err := applyFocusPlanToMap(task, edit.FocusPlan); err != nil {
+			return err
+		}
+		changed = true
+	}
+	if changed {
+		if err := c.patchTaskMap(task); err != nil {
+			return err
+		}
+	}
+	// Move last, from a fresh copy: a move used to return early and drop the other edits.
 	if edit.Project != "" {
 		toPID, err := c.ResolveProject(edit.Project)
 		if err != nil {
@@ -337,22 +389,17 @@ func (c *Client) EditTask(query string, edit TaskEdit) error {
 		}
 		fromPID, _ := task["projectId"].(string)
 		if fromPID != toPID {
+			if changed {
+				id, _ := task["id"].(string)
+				if task, err = c.FindTaskByID(id); err != nil {
+					return err
+				}
+			}
 			_, err := c.moveTaskMap(task, fromPID, edit.Project)
 			return err
 		}
 	}
-	if edit.Title == nil && edit.Content == nil && edit.Priority == nil {
-		return nil
-	}
-	task["modifiedTime"] = time.Now().UTC().Format(ticktickTimeLayout)
-
-	payload := map[string]any{
-		"add": []any{}, "update": []any{task}, "delete": []any{},
-		"addAttachments": []any{}, "updateAttachments": []any{}, "deleteAttachments": []any{},
-	}
-	b, _ := json.Marshal(payload)
-	_, err = c.do(http.MethodPost, "/api/v2/batch/task", b)
-	return err
+	return nil
 }
 
 func looksLikeTaskID(s string) bool {
