@@ -499,6 +499,7 @@ func cmdDoctor(args []string) error {
 	for _, t := range tasks {
 		open[t.ID] = t
 	}
+	names := listNames(c)
 	var unknown []string
 	for _, t := range tasks {
 		for _, id := range t.ChildIDs {
@@ -524,7 +525,7 @@ func cmdDoctor(args []string) error {
 	for _, id := range missing {
 		gone[id] = true
 	}
-	stale, dead := map[string][]string{}, map[string][]string{}
+	stale, dead, loose := map[string][]string{}, map[string][]string{}, map[string][]string{}
 	var orphans []ticktick.TaskParentLink
 	problems := 0
 	for _, t := range tasks {
@@ -533,10 +534,14 @@ func cmdDoctor(args []string) error {
 				dead[t.ID] = append(dead[t.ID], id)
 				problems++
 				fmt.Printf("  %s: lists a subtask that no longer exists (%s)\n", t.Title, id)
-			} else if ch, ok := known[id]; ok && ch.ParentID != t.ID {
+			} else if ch, ok := known[id]; ok && ch.ParentID == "" {
+				loose[t.ID] = append(loose[t.ID], id)
+				problems++
+				fmt.Printf("  %s: lists %q, which is a normal task now (%s)\n", t.Title, ch.Title, names[ch.ProjectID])
+			} else if ok && ch.ParentID != t.ID {
 				stale[t.ID] = append(stale[t.ID], id)
 				problems++
-				fmt.Printf("  %s: lists %q, which now belongs elsewhere\n", t.Title, ch.Title)
+				fmt.Printf("  %s: lists %q, which belongs to another task now\n", t.Title, ch.Title)
 			}
 		}
 		if t.ParentID != "" && gone[t.ParentID] {
@@ -563,11 +568,17 @@ func cmdDoctor(args []string) error {
 			return err
 		}
 	}
+	for p, ids := range loose {
+		if err := c.DetachListedChildren(p, ids); err != nil {
+			return err
+		}
+	}
 	if len(orphans) > 0 {
 		if _, err := c.MakeTasksNormal(orphans); err != nil {
 			return err
 		}
 	}
-	fmt.Printf("✓ repaired %d problem(s)\n", problems)
-	return nil
+	// check again instead of trusting the calls
+	fmt.Println("checking again:")
+	return cmdDoctor(nil)
 }
