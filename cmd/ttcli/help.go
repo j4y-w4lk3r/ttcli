@@ -70,6 +70,7 @@ func printHelp(w io.Writer) {
 			lines: []string{
 				"ttcli today [--until 21:30]   overdue + today, planned focus vs time left",
 				"ttcli review [--all]     done this week, overdue, no date, no plan",
+				"ttcli review --time      planned vs actual time per task, factor per list",
 				"ttcli tasks <list|all> [--completed]   (--json on tasks, show, find, history, today, review)",
 				"ttcli note TASK          edit the note in nvim (--print to show it)",
 				"ttcli show TASK          one task (TASK = number, id or title; -p LIST when a number is in several lists)",
@@ -94,7 +95,7 @@ func printHelp(w io.Writer) {
 				"ttcli tui                tasks · calendar · pomo · habits",
 				"ttcli mcp                AI tools: search, read, retitle, rewrite notes",
 				"ttcli focus [DATE]       pomodoro summary",
-				"ttcli focus start|stop|repeat   live timer + TickTick log",
+				"ttcli focus start TASK [-p LIST]   timer on a task, logged to it (also stop|repeat)",
 				"ttcli focus records [DATE]      focus records; focus rename ID TITLE",
 				"ttcli pomo               short focus line (tmux)",
 				"ttcli help gum|bt        interactive help menus",

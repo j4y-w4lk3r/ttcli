@@ -46,15 +46,36 @@ func cmdFocus(args []string) error {
 }
 
 func cmdFocusStart(args []string) error {
+	// -p LIST / --list LIST like the other task commands; a bare TASK (number, id or title) may come first.
+	listRef, args, err := takeListFlag(args)
+	if err != nil {
+		return err
+	}
+	var posRef string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		posRef, args = args[0], args[1:]
+	}
 	fs := flag.NewFlagSet("focus start", flag.ExitOnError)
-	duration := fs.Int("duration", 25, "focus length in minutes")
-	taskRef := fs.String("task", "", "task id or title substring")
-	projectRef := fs.String("project", "", "project id or name (required with --task title)")
+	duration := fs.Int("duration", 25, "focus length in minutes (default: the task's plan, else 25)")
+	taskRef := fs.String("task", "", "task number, id or title (same as a bare TASK)")
+	projectRef := fs.String("project", "", "list name or id (same as -p)")
 	title := fs.String("title", "", "create a new task with this title and focus on it")
 	noSync := fs.Bool("no-sync", false, "do not log to TickTick on stop")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if *taskRef == "" {
+		*taskRef = posRef
+	}
+	if *projectRef == "" {
+		*projectRef = listRef
+	}
+	durationSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "duration" {
+			durationSet = true
+		}
+	})
 
 	c, err := client()
 	if err != nil {
@@ -86,39 +107,13 @@ func cmdFocusStart(args []string) error {
 		}
 		taskID, taskTitle = id, *title
 	case *taskRef != "":
-		if ticktick.LooksLikeID(*taskRef) {
-			raw, err := c.FindTaskByID(*taskRef)
-			if err != nil {
-				return err
-			}
-			taskID = fmt.Sprint(raw["id"])
-			taskTitle = fmt.Sprint(raw["title"])
-			projectID = fmt.Sprint(raw["projectId"])
-		} else {
-			if *projectRef == "" {
-				return fmt.Errorf("with a task title, pass --project")
-			}
-			pid, err := c.ResolveProject(*projectRef)
-			if err != nil {
-				return err
-			}
-			projectID = pid
-			tasks, err := c.ProjectTasks(pid)
-			if err != nil {
-				return err
-			}
-			found := false
-			q := strings.ToLower(*taskRef)
-			for _, t := range tasks {
-				if strings.Contains(strings.ToLower(t.Title), q) {
-					taskID, taskTitle = t.ID, t.Title
-					found = true
-					break
-				}
-			}
-			if !found {
-				return fmt.Errorf("no task matching %q in project", *taskRef)
-			}
+		t, err := openTaskIn(c, *taskRef, *projectRef)
+		if err != nil {
+			return err
+		}
+		taskID, taskTitle, projectID = t.ID, t.Title, t.ProjectID
+		if plan, _ := planMinutes(t); plan > 0 && !durationSet {
+			*duration = plan
 		}
 		if projectName == "" {
 			ps, _ := c.ListProjects()

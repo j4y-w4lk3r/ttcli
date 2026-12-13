@@ -249,6 +249,11 @@ func cmdToday(args []string) error {
 
 // ttcli review [--days N] [--all] [--json]
 func cmdReview(args []string) error {
+	for _, a := range args {
+		if a == "--time" {
+			return cmdReviewTime(args)
+		}
+	}
 	asJSON, args := takeJSON(args)
 	days, all := 7, false
 	for i := 0; i < len(args); i++ {
