@@ -57,6 +57,78 @@ func pickOpenMany(c *ticktick.Client, refs []string, list string) ([]ticktick.Ta
 	return out, nil
 }
 
+// pickMoveMany finds open tasks like pickOpenMany; an id that is not open may
+// also be a done or won't-do task (numbers and titles match open tasks only).
+func pickMoveMany(c *ticktick.Client, refs []string, list string) ([]ticktick.Task, error) {
+	open, err := c.AllOpenTasks()
+	if err != nil {
+		return nil, err
+	}
+	if open, err = inList(c, open, list); err != nil {
+		return nil, err
+	}
+	names := listNames(c)
+	pid := ""
+	if strings.TrimSpace(list) != "" {
+		if pid, err = resolveListLoose(c, list); err != nil {
+			return nil, err
+		}
+	}
+	seen := map[string]bool{}
+	var out []ticktick.Task
+	for _, r := range refs {
+		if id := refID(r); id != "" {
+			r = id
+		}
+		t, err := pickTask(open, r, names)
+		if err != nil && isTaskID(strings.TrimSpace(r)) {
+			ct, cerr := c.TaskByID(strings.TrimSpace(r))
+			if cerr == nil && ct.ID != "" && ct.Done() && (pid == "" || ct.ProjectID == pid) {
+				t, err = ct, nil
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !seen[t.ID] {
+			seen[t.ID] = true
+			out = append(out, t)
+		}
+	}
+	return out, nil
+}
+
+// everyTaskIn returns every task in a list: open, done and won't do.
+func everyTaskIn(c *ticktick.Client, list string) ([]ticktick.Task, error) {
+	pid, err := resolveListLoose(c, list)
+	if err != nil {
+		return nil, err
+	}
+	open, err := c.AllOpenTasks()
+	if err != nil {
+		return nil, err
+	}
+	done, err := c.ProjectCompletedTasks(pid)
+	if err != nil {
+		return nil, fmt.Errorf("read done tasks: %w", err)
+	}
+	wont, err := c.AccountAbandonedTasks()
+	if err != nil {
+		return nil, fmt.Errorf("read won't-do tasks: %w", err)
+	}
+	seen := map[string]bool{}
+	var out []ticktick.Task
+	for _, group := range [][]ticktick.Task{open, done, wont} {
+		for _, t := range group {
+			if t.ProjectID == pid && t.Deleted.Int() == 0 && !seen[t.ID] {
+				seen[t.ID] = true
+				out = append(out, t)
+			}
+		}
+	}
+	return out, nil
+}
+
 func byProject(ts []ticktick.Task) map[string][]string {
 	out := map[string][]string{}
 	for _, t := range ts {
@@ -104,8 +176,9 @@ func cmdBulk(verb string, args []string) error {
 	for _, t := range plain {
 		fmt.Printf("✓ %s: %s\n", word, t.Title)
 	}
+	closedBy := byProject(plain)
 	for pid := range byProject(ts) {
-		autoRenumber(c, pid)
+		autoRenumberAfterClose(c, pid, closedBy[pid])
 	}
 	return nil
 }
@@ -113,8 +186,13 @@ func cmdBulk(verb string, args []string) error {
 // ttcli move N N [-p FROM] --to LIST
 func cmdMove(args []string) error {
 	to := ""
+	all := false
 	var rest []string
 	for i := 0; i < len(args); i++ {
+		if args[i] == "--all" {
+			all = true
+			continue
+		}
 		if args[i] == "--to" {
 			if i+1 >= len(args) {
 				return fmt.Errorf("--to needs a list")
@@ -125,9 +203,21 @@ func cmdMove(args []string) error {
 		}
 		rest = append(rest, args[i])
 	}
-	refs, list, ok := bulkRefs(rest)
-	if to == "" || !ok {
-		return fmt.Errorf("usage: ttcli move <number|id>... [-p FROM] --to LIST")
+	usage := fmt.Errorf("usage: ttcli move <number|id>... [-p FROM] --to LIST   |   ttcli move --all -p FROM --to LIST")
+	var refs []string
+	var list string
+	if all {
+		l, extra, err := takeListFlag(rest)
+		if err != nil || l == "" || len(extra) > 0 || to == "" {
+			return usage
+		}
+		list = l
+	} else {
+		r, l, ok := bulkRefs(rest)
+		if to == "" || !ok {
+			return usage
+		}
+		refs, list = r, l
 	}
 	c, err := client()
 	if err != nil {
@@ -137,9 +227,18 @@ func cmdMove(args []string) error {
 	if err != nil {
 		return err
 	}
-	ts, err := pickOpenMany(c, refs, list)
+	var ts []ticktick.Task
+	if all {
+		ts, err = everyTaskIn(c, list)
+	} else {
+		ts, err = pickMoveMany(c, refs, list)
+	}
 	if err != nil {
 		return fmt.Errorf("%v\nnothing changed", err)
+	}
+	if len(ts) == 0 {
+		fmt.Println("nothing to move")
+		return nil
 	}
 	for pid, ids := range byProject(ts) {
 		if pid == dest {
@@ -152,7 +251,7 @@ func cmdMove(args []string) error {
 	// a moved "[3] x" would push into slot 3 of the new list: it goes to the end instead
 	bare := map[string]string{}
 	for _, t := range ts {
-		if t.ProjectID != dest && titleNum(t.Title) != "" {
+		if t.ProjectID != dest && !t.Done() && titleNum(t.Title) != "" {
 			bare[t.ID] = strings.TrimSpace(titleNumber.ReplaceAllString(t.Title, ""))
 		}
 	}
@@ -160,7 +259,14 @@ func cmdMove(args []string) error {
 		fmt.Fprintf(os.Stderr, "moved, but could not drop the old numbers: %v\n", err)
 	}
 	for _, t := range ts {
-		fmt.Printf("✓ moved to %s: %s\n", to, t.Title)
+		state := ""
+		switch {
+		case t.WontDo():
+			state = " (won't do, kept)"
+		case t.Done():
+			state = " (done, date kept)"
+		}
+		fmt.Printf("✓ moved to %s: %s%s\n", to, t.Title, state)
 	}
 	autoRenumber(c, dest)
 	for pid := range byProject(ts) {

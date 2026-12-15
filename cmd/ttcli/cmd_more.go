@@ -223,6 +223,9 @@ func cmdDone(args []string) error {
 	if err != nil {
 		return err
 	}
+	if t.Done() {
+		return fmt.Errorf("%q is already closed; nothing changed (its completed date stays)", t.Title)
+	}
 	if strings.TrimSpace(t.RepeatFlag) != "" {
 		if err := c.CompleteTaskOccurrence(t.ProjectID, t.ID); err != nil {
 			return err
@@ -234,7 +237,7 @@ func cmdDone(args []string) error {
 		return err
 	}
 	fmt.Printf("✓ done: %s\n", t.Title)
-	autoRenumber(c, t.ProjectID)
+	autoRenumberAfterClose(c, t.ProjectID, []string{t.ID})
 	return nil
 }
 
@@ -255,11 +258,14 @@ func cmdWontDo(args []string) error {
 	if err != nil {
 		return err
 	}
+	if t.Done() {
+		return fmt.Errorf("%q is already closed; nothing changed", t.Title)
+	}
 	if err := c.AbandonTasks(t.ProjectID, []string{t.ID}); err != nil {
 		return err
 	}
 	fmt.Printf("✓ won't do: %s\n", t.Title)
-	autoRenumber(c, t.ProjectID)
+	autoRenumberAfterClose(c, t.ProjectID, []string{t.ID})
 	return nil
 }
 

@@ -21,6 +21,8 @@ func cmdFocus(args []string) error {
 	switch args[0] {
 	case "start":
 		return cmdFocusStart(args[1:])
+	case "add", "log":
+		return cmdFocusAdd(args[1:])
 	case "repeat":
 		return cmdFocusRepeat(args[1:])
 	case "stop", "finish":

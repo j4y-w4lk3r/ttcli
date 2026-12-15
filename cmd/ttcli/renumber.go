@@ -100,6 +100,16 @@ func renumberOne(c *ticktick.Client, pid string, apply bool) ([]retitle, error) 
 	return plan, err
 }
 
+// autoRenumberAfterClose renumbers once the list feed shows the closed tasks;
+// renumbering a stale feed would save a closed task back as open.
+func autoRenumberAfterClose(c *ticktick.Client, pid string, closed []string) {
+	if err := c.WaitTasksClosed(pid, closed); err != nil {
+		fmt.Fprintf(os.Stderr, "renumber skipped (%v); run: ttcli renumber --yes\n", err)
+		return
+	}
+	autoRenumber(c, pid)
+}
+
 // autoRenumber renumbers pid right away when it is one of the kept lists. Never fatal.
 func autoRenumber(c *ticktick.Client, pid string) {
 	for _, name := range renumberLists() {

@@ -27,8 +27,12 @@ func (c *Client) MoveTask(taskID, fromProjectRef, destProjectRef string) (MoveRe
 	return c.moveTaskMap(task, fromProjectRef, destProjectRef)
 }
 
-// MoveTasks moves every task in one taskProject request. Completed tasks are
-// reopened, moved, then completed again. Returns the number moved.
+// MoveTasks moves every task in one taskProject request. Done and won't-do
+// tasks are reopened, moved, then closed again with their original
+// completedTime, so history and stats keep the day they were closed.
+// The list feed only returns open tasks, so closed ones are reopened from the
+// raw task found by id (an old done task is not in the list feed).
+// Returns the number moved.
 func (c *Client) MoveTasks(taskIDs []string, fromProjectRef, destProjectRef string) (int, error) {
 	if len(taskIDs) == 0 {
 		return 0, fmt.Errorf("no tasks to move")
@@ -44,20 +48,24 @@ func (c *Client) MoveTasks(taskIDs []string, fromProjectRef, destProjectRef stri
 	if fromPID == toPID {
 		return len(taskIDs), nil
 	}
-	var reopenCompleted, reopenAbandoned, recomplete, reabandon []string
+	type closed struct {
+		status    int
+		completed string
+	}
+	restore := map[string]closed{}
+	var reopen []map[string]any
 	items := make([]map[string]string, 0, len(taskIDs))
 	for _, id := range taskIDs {
 		task, err := c.findTaskRawByID(id, fromPID)
 		if err != nil {
 			return 0, err
 		}
-		switch taskMapStatus(task) {
-		case 2:
-			recomplete = append(recomplete, id)
-			reopenCompleted = append(reopenCompleted, id)
-		case -1:
-			reabandon = append(reabandon, id)
-			reopenAbandoned = append(reopenAbandoned, id)
+		if st := taskMapStatus(task); st != 0 {
+			done, _ := task["completedTime"].(string)
+			restore[id] = closed{status: st, completed: done}
+			task["status"] = 0
+			task["completedTime"] = ""
+			reopen = append(reopen, task)
 		}
 		items = append(items, map[string]string{
 			"taskId":        id,
@@ -65,14 +73,9 @@ func (c *Client) MoveTasks(taskIDs []string, fromProjectRef, destProjectRef stri
 			"toProjectId":   toPID,
 		})
 	}
-	if len(reopenAbandoned) > 0 {
-		if err := c.ReopenAbandonedTasks(fromPID, reopenAbandoned); err != nil {
-			return 0, err
-		}
-	}
-	if len(reopenCompleted) > 0 {
-		if err := c.ReopenTasks(fromPID, reopenCompleted); err != nil {
-			return 0, err
+	if len(reopen) > 0 {
+		if err := c.patchTasks(reopen); err != nil {
+			return 0, fmt.Errorf("reopen closed tasks before the move: %w", err)
 		}
 	}
 	b, err := json.Marshal(items)
@@ -92,14 +95,29 @@ func (c *Client) MoveTasks(taskIDs []string, fromProjectRef, destProjectRef stri
 	if err := c.confirmTasksMoved(fromPID, toPID, taskIDs); err != nil {
 		return 0, err
 	}
-	if len(recomplete) > 0 {
-		if err := c.CompleteTasks(toPID, recomplete); err != nil {
-			return len(taskIDs), fmt.Errorf("moved tasks but could not mark completed: %w", err)
+	if len(restore) > 0 {
+		ids := make([]string, 0, len(restore))
+		for _, id := range taskIDs {
+			if _, ok := restore[id]; ok {
+				ids = append(ids, id)
+			}
 		}
-	}
-	if len(reabandon) > 0 {
-		if err := c.AbandonTasks(toPID, reabandon); err != nil {
-			return len(taskIDs), fmt.Errorf("moved tasks but could not mark won't do: %w", err)
+		targets, err := c.findProjectTasks(toPID, ids)
+		if err != nil {
+			return len(taskIDs), fmt.Errorf("moved tasks but could not close them again: %w", err)
+		}
+		now := time.Now().UTC().Format(ticktickTimeLayout)
+		for _, t := range targets {
+			id, _ := t["id"].(string)
+			r := restore[id]
+			t["status"] = r.status
+			if r.completed == "" {
+				r.completed = now
+			}
+			t["completedTime"] = r.completed
+		}
+		if err := c.patchTasks(targets); err != nil {
+			return len(taskIDs), fmt.Errorf("moved tasks but could not close them again: %w", err)
 		}
 	}
 	return len(taskIDs), nil
@@ -254,4 +272,46 @@ func (c *Client) resolveSourceProject(task map[string]any, fromProjectRef string
 		return pid, nil
 	}
 	return "", fmt.Errorf("source list unknown — pass fromProjectRef")
+}
+
+// SetCompletedTime sets when a done or won't-do task was closed (TickTick
+// time layout, UTC). It only changes completedTime; an open task is refused.
+func (c *Client) SetCompletedTime(taskID, completedTime string) error {
+	task, err := c.findTaskRawByID(taskID, "")
+	if err != nil {
+		return err
+	}
+	if taskMapStatus(task) == 0 {
+		return fmt.Errorf("task %s is open; only a closed task has a completed time", taskID)
+	}
+	if _, err := time.Parse(ticktickTimeLayout, completedTime); err != nil {
+		return fmt.Errorf("completed time %q: %w", completedTime, err)
+	}
+	task["completedTime"] = completedTime
+	return c.patchTasks([]map[string]any{task})
+}
+
+// WaitTasksClosed waits (up to ~3 s) until the list feed no longer shows the
+// tasks as open. The feed can lag a close by a moment, and a renumber that
+// reads it too early would save the stale copy and reopen the task.
+func (c *Client) WaitTasksClosed(projectID string, taskIDs []string) error {
+	for attempt := 0; attempt < 10; attempt++ {
+		if attempt > 0 {
+			time.Sleep(300 * time.Millisecond)
+		}
+		byID, err := c.projectTaskMap(projectID)
+		if err != nil {
+			return err
+		}
+		stale := 0
+		for _, id := range taskIDs {
+			if t, ok := byID[id]; ok && taskMapStatus(t) == 0 {
+				stale++
+			}
+		}
+		if stale == 0 {
+			return nil
+		}
+	}
+	return fmt.Errorf("the list still shows a closed task as open")
 }
