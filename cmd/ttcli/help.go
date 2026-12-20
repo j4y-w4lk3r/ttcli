@@ -62,6 +62,7 @@ func printHelp(w io.Writer) {
 				"ttcli project add|rename|move|rm|order",
 				"ttcli folder order F --after G   order lists/folders (--before, --first, --last)",
 				"ttcli snapshot LIST -o F save a list as JSON; restore-list F [--into LIST] --yes",
+				"ttcli backup DIR [--keep N]   the whole account in DIR/dd-mm-yyyy (nightly timer)",
 				"ttcli renumber LIST      [N] titles 1..N (--yes; --watch keeps them so)",
 			},
 		},

@@ -140,6 +140,8 @@ func runCommand(args []string) error {
 		return cmdHabits(args[1:])
 	case "snapshot":
 		return cmdSnapshot(args[1:])
+	case "backup":
+		return cmdBackup(args[1:])
 	case "renumber":
 		return cmdRenumber(args[1:])
 	case "restore-list":
