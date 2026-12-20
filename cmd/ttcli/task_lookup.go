@@ -204,3 +204,25 @@ func resolveListLoose(c *ticktick.Client, list string) (string, error) {
 	}
 	return "", fmt.Errorf("%q fits several lists: %s", list, strings.Join(names, ", "))
 }
+
+// cachedOpenTask finds a task in the cached open-task list (no network).
+func cachedOpenTask(c *ticktick.Client, query string) (ticktick.Task, bool) {
+	if c == nil {
+		return ticktick.Task{}, false
+	}
+	tasks, _, ok := ticktick.NewRepository(c).CachedOpenTasks()
+	if !ok {
+		return ticktick.Task{}, false
+	}
+	if id := refID(query); id != "" {
+		query = id
+	}
+	query = strings.TrimSpace(query)
+	for _, t := range tasks {
+		if t.ID == query {
+			return t, true
+		}
+	}
+	t, err := pickTask(tasks, query, map[string]string{})
+	return t, err == nil
+}

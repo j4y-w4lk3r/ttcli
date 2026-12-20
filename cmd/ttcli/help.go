@@ -97,6 +97,7 @@ func printHelp(w io.Writer) {
 				"ttcli focus [DATE]       pomodoro summary",
 				"ttcli focus add TASK --from HH:MM --for 2h30 [-d DATE]   log focus time afterwards",
 				"ttcli focus start TASK [-p LIST]   timer on a task, logged to it (also stop|repeat)",
+				"ttcli focus sync         send focus time that waited for the network",
 				"ttcli focus records [DATE]      focus records; focus rename ID TITLE",
 				"ttcli pomo               short focus line (tmux)",
 				"ttcli help gum|bt        interactive help menus",

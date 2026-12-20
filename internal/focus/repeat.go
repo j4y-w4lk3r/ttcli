@@ -36,7 +36,7 @@ func RepeatAfterDismiss(c *ticktick.Client) (*Session, error) {
 			return nil, err
 		}
 		if segElapsed >= MinLogDuration && taskID != "" {
-			if _, err := c.LogPomodoro(ticktick.LogPomodoroInput{
+			if err := logOrQueue(c, ticktick.LogPomodoroInput{
 				TaskID:        taskID,
 				TaskTitle:     taskTitle,
 				ProjectName:   projectName,

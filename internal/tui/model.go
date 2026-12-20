@@ -1375,7 +1375,7 @@ func focusStopCmd(c *ticktick.Client) tea.Cmd {
 		}
 		if segElapsed >= focus.MinLogDuration && taskID != "" {
 			pauseTotal := s.SegmentPauseTotal(time.Now().UTC())
-			_, logErr := c.LogPomodoro(ticktick.LogPomodoroInput{
+			_, queued, logErr := focus.Log(c, ticktick.LogPomodoroInput{
 				TaskID:        taskID,
 				TaskTitle:     taskTitle,
 				ProjectName:   projectName,
@@ -1383,6 +1383,9 @@ func focusStopCmd(c *ticktick.Client) tea.Cmd {
 				Elapsed:       segElapsed,
 				PauseDuration: pauseTotal,
 			})
+			if queued {
+				return focusActionMsg{action: "stop", err: fmt.Errorf("TickTick not reachable: focus time kept, sent on the next focus command")}
+			}
 			if logErr != nil {
 				return focusActionMsg{action: "stop", err: logErr}
 			}

@@ -32,7 +32,7 @@ func LogPlannedIfNeeded(c *ticktick.Client, _ *Session) error {
 	}
 
 	now := time.Now().UTC()
-	_, err = c.LogPomodoro(ticktick.LogPomodoroInput{
+	err = logOrQueue(c, ticktick.LogPomodoroInput{
 		TaskID:        s.TaskID,
 		TaskTitle:     s.TaskTitle,
 		ProjectName:   s.ProjectName,
@@ -61,14 +61,13 @@ func LogOvertimeIfNeeded(c *ticktick.Client, s *Session) error {
 	if start.IsZero() {
 		start = s.StartedAt.Add(s.Duration + OvertimeGracePeriod)
 	}
-	_, err := c.LogPomodoro(ticktick.LogPomodoroInput{
+	return logOrQueue(c, ticktick.LogPomodoroInput{
 		TaskID:      s.TaskID,
 		TaskTitle:   OvertimeTitle(s.TaskTitle),
 		ProjectName: s.ProjectName,
 		StartedAt:   start,
 		Elapsed:     elapsed,
 	})
-	return err
 }
 
 // FinalizeDismiss logs planned/overtime to TickTick when possible, then always clears the session file.

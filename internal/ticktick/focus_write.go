@@ -38,6 +38,8 @@ func (c *Client) ListHabits() ([]Habit, error) {
 
 // LogPomodoroInput describes a completed focus session to sync to TickTick.
 type LogPomodoroInput struct {
+	// ID is the record id; empty: a new one. A retry passes the same id again.
+	ID            string
 	TaskID        string
 	TaskTitle     string
 	ProjectName   string
@@ -55,7 +57,10 @@ func (c *Client) LogPomodoro(in LogPomodoroInput) (string, error) {
 	end := start.Add(in.Elapsed + in.PauseDuration)
 	startS := start.Format(ticktickTimeLayout)
 	endS := end.Format(ticktickTimeLayout)
-	id := generateID()
+	id := in.ID
+	if id == "" {
+		id = generateID()
+	}
 	durationMs := in.Elapsed.Milliseconds()
 	pauseMs := in.PauseDuration.Milliseconds()
 

@@ -51,12 +51,11 @@ func LogCurrentSegment(c *ticktick.Client, s *Session) error {
 	if elapsed < MinLogDuration {
 		return nil
 	}
-	_, err := c.LogPomodoro(ticktick.LogPomodoroInput{
+	return logOrQueue(c, ticktick.LogPomodoroInput{
 		TaskID:      s.TaskID,
 		TaskTitle:   s.TaskTitle,
 		ProjectName: s.ProjectName,
 		StartedAt:   s.segmentStartedAt(),
 		Elapsed:     elapsed,
 	})
-	return err
 }

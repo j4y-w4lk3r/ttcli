@@ -39,6 +39,8 @@ func cmdFocus(args []string) error {
 		return cmdFocusNotify(args)
 	case "status":
 		return cmdFocusStatus(args[1:])
+	case "sync", "flush":
+		return cmdFocusSync(args[1:])
 	default:
 		if strings.HasPrefix(args[0], "-") {
 			return cmdFocusSummary(args)
@@ -111,7 +113,13 @@ func cmdFocusStart(args []string) error {
 	case *taskRef != "":
 		t, err := openTaskIn(c, *taskRef, *projectRef)
 		if err != nil {
-			return err
+			// [65]: no network must not mean no timer. Take the task from the last cached list.
+			ct, ok := cachedOpenTask(c, *taskRef)
+			if !ok {
+				return err
+			}
+			fmt.Printf("! TickTick not reachable (%v); task taken from the cache\n", err)
+			t = ct
 		}
 		taskID, taskTitle, projectID = t.ID, t.Title, t.ProjectID
 		if plan, _ := planMinutes(t); plan > 0 && !durationSet {
@@ -129,6 +137,13 @@ func cmdFocusStart(args []string) error {
 	}
 
 	d := time.Duration(*duration) * time.Minute
+	if d <= 0 {
+		return fmt.Errorf("duration must be positive")
+	}
+	flushFocusOutbox(c)
+	if err := closeActiveFocus(c); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+	}
 	s, err := focus.Start(d, taskID, taskTitle, projectID, projectName)
 	if err != nil {
 		return err
@@ -175,6 +190,7 @@ func cmdFocusStop(args []string) error {
 
 	segStart := s.SegmentLogStart()
 	segElapsed := s.CurrentSegmentElapsed()
+	pauseTotal := s.SegmentPauseTotal(time.Now().UTC())
 	taskID := s.TaskID
 	taskTitle := s.TaskTitle
 	projectName := s.ProjectName
@@ -188,22 +204,98 @@ func cmdFocusStop(args []string) error {
 		return nil
 	}
 
-	c, err := client()
-	if err != nil {
-		return fmt.Errorf("logged locally only (TickTick sync failed: %w)", err)
-	}
-	id, err := c.LogPomodoro(ticktick.LogPomodoroInput{
-		TaskID:      taskID,
-		TaskTitle:   taskTitle,
-		ProjectName: projectName,
-		StartedAt:   segStart,
-		Elapsed:     segElapsed,
+	c, _ := client()
+	flushFocusOutbox(c)
+	return logFocusRecord(c, ticktick.LogPomodoroInput{
+		TaskID:        taskID,
+		TaskTitle:     taskTitle,
+		ProjectName:   projectName,
+		StartedAt:     segStart,
+		Elapsed:       segElapsed,
+		PauseDuration: pauseTotal,
 	})
-	if err != nil {
-		return fmt.Errorf("session ended locally but TickTick sync failed: %w", err)
+}
+
+// logFocusRecord sends one focus record; when TickTick is not reachable the
+// record waits in the outbox ([65]) and the command still succeeds.
+func logFocusRecord(c *ticktick.Client, in ticktick.LogPomodoroInput) error {
+	id, queued, err := focus.Log(c, in)
+	switch {
+	case queued:
+		fmt.Printf("! TickTick not reachable (%v)\n", err)
+		fmt.Printf("  %s on %q kept; sent on the next focus command, or now with: ttcli focus sync\n", formatDuration(in.Elapsed), in.TaskTitle)
+		return nil
+	case err != nil:
+		return fmt.Errorf("focus time NOT saved (%s from %s on %q): %w", formatDuration(in.Elapsed), in.StartedAt.Local().Format("15:04"), in.TaskTitle, err)
 	}
 	fmt.Printf("✓ logged pomodoro %s to TickTick\n", id)
 	return nil
+}
+
+// flushFocusOutbox sends focus records that waited for the network.
+func flushFocusOutbox(c *ticktick.Client) {
+	if c == nil {
+		return
+	}
+	if sent, _, _ := focus.FlushOutbox(c); sent > 0 {
+		fmt.Printf("✓ sent %d waiting focus record(s) to TickTick\n", sent)
+	}
+}
+
+// closeActiveFocus logs the running timer before a new one replaces it, so
+// `focus start` on top of a running timer does not drop its time.
+func closeActiveFocus(c *ticktick.Client) error {
+	s, err := focus.Load()
+	if err != nil || !s.Active() {
+		return nil
+	}
+	if s.State == focus.StateAwaitingDismiss {
+		err := focus.FinalizeDismiss(c)
+		if errors.Is(err, focus.ErrNoSession) {
+			return nil
+		}
+		return err
+	}
+	in := ticktick.LogPomodoroInput{
+		TaskID:        s.TaskID,
+		TaskTitle:     s.TaskTitle,
+		ProjectName:   s.ProjectName,
+		StartedAt:     s.SegmentLogStart(),
+		Elapsed:       s.CurrentSegmentElapsed(),
+		PauseDuration: s.SegmentPauseTotal(time.Now().UTC()),
+	}
+	if _, err := s.Finish(); err != nil {
+		return err
+	}
+	if in.Elapsed < focus.MinLogDuration || in.TaskID == "" {
+		return nil
+	}
+	fmt.Printf("previous timer stopped — %s on %q\n", formatDuration(in.Elapsed), in.TaskTitle)
+	return logFocusRecord(c, in)
+}
+
+func cmdFocusSync(_ []string) error {
+	items, err := focus.Outbox()
+	if err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		fmt.Println("no focus records waiting")
+		return nil
+	}
+	c, err := client()
+	if err != nil {
+		return err
+	}
+	sent, left, err := focus.FlushOutbox(c)
+	fmt.Printf("sent %d, waiting %d\n", sent, left)
+	if left > 0 {
+		rest, _ := focus.Outbox()
+		for _, p := range rest {
+			fmt.Printf("  %s  %s  %s\n", p.StartedAt.Local().Format("02/01/2006 15:04"), formatDuration(p.Elapsed), p.TaskTitle)
+		}
+	}
+	return err
 }
 
 func cmdFocusRepeat(_ []string) error {
@@ -257,6 +349,11 @@ func cmdFocusStatus(args []string) error {
 	s, err := focus.Load()
 	if err != nil {
 		return err
+	}
+	if !*short {
+		if items, _ := focus.Outbox(); len(items) > 0 {
+			defer fmt.Printf("%d focus record(s) waiting for TickTick — ttcli focus sync\n", len(items))
+		}
 	}
 	if !s.Active() {
 		if *short {
